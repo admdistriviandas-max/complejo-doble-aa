@@ -1272,7 +1272,7 @@ async def guardar_arqueo(request: Request):
 
 # ─── Cierre de caja y reporte del día ───
 
-SQL_CIERRES = """CREATE TABLE IF NOT EXISTS cierres_caja (
+SQL_CIERRES = """CREATE TABLE IF NOT EXISTS cierres_de_caja (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     fecha TEXT NOT NULL,
     hora TEXT DEFAULT '',
@@ -1324,7 +1324,7 @@ async def cerrar_caja(request: Request):
     db = await _db_cierres()
     try:
         cur = await db.execute(
-            "INSERT INTO cierres_caja (fecha, hora, datos) VALUES (?,?,?)",
+            "INSERT INTO cierres_de_caja (fecha, hora, datos) VALUES (?,?,?)",
             (fecha, hora, json.dumps(reporte))
         )
         cierre_id = cur.lastrowid
@@ -1343,7 +1343,7 @@ async def ultimo_cierre(fecha: str):
     db = await _db_cierres()
     try:
         async with db.execute(
-            "SELECT id, hora FROM cierres_caja WHERE fecha=? ORDER BY id DESC LIMIT 1", (fecha,)
+            "SELECT id, hora FROM cierres_de_caja WHERE fecha=? ORDER BY id DESC LIMIT 1", (fecha,)
         ) as cur:
             row = await cur.fetchone()
     finally:
@@ -1358,7 +1358,7 @@ async def reporte_caja(request: Request, fecha: str = None, cierre: int = None):
     if cierre:
         db = await _db_cierres()
         try:
-            async with db.execute("SELECT datos FROM cierres_caja WHERE id=?", (cierre,)) as cur:
+            async with db.execute("SELECT datos FROM cierres_de_caja WHERE id=?", (cierre,)) as cur:
                 row = await cur.fetchone()
         finally:
             await db.close()
