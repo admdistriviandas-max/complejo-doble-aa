@@ -90,6 +90,25 @@ CREATE TABLE IF NOT EXISTS pagos_reserva (
     creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Gastos pagados desde la caja (remis, etc.)
+CREATE TABLE IF NOT EXISTS gastos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha TEXT NOT NULL,          -- YYYY-MM-DD (hora Argentina)
+    hora TEXT DEFAULT '',         -- HH:MM
+    concepto TEXT NOT NULL,
+    monto REAL NOT NULL,
+    forma_pago TEXT DEFAULT 'efectivo',  -- 'efectivo' o 'transferencia'
+    detalle TEXT DEFAULT '',
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Lista de conceptos de gasto que se eligen al cargar un gasto
+CREATE TABLE IF NOT EXISTS conceptos_gasto (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    activo INTEGER DEFAULT 1
+);
+
 -- Turnos fijos: el mismo cliente, mismo día de la semana, misma hora y cancha, todas las semanas
 CREATE TABLE IF NOT EXISTS turnos_fijos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -189,6 +208,9 @@ async def init_db():
                             AND COALESCE(monto_efectivo,0)=0 AND COALESCE(monto_transferencia,0)=0""")
         await db.execute("""UPDATE tickets SET monto_transferencia = total WHERE forma_pago IN ('transferencia','debito')
                             AND COALESCE(monto_efectivo,0)=0 AND COALESCE(monto_transferencia,0)=0""")
+        await db.commit()
+        # Concepto de gasto inicial
+        await db.execute("INSERT OR IGNORE INTO conceptos_gasto (nombre) VALUES ('Remis')")
         await db.commit()
         # Productos de ejemplo si la tabla está vacía
         async with db.execute("SELECT COUNT(*) FROM productos") as cur:
