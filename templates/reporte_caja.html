@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reporte de caja {{ fecha_txt }} · Complejo Doble AA</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #1d1d1d; margin: 0; background: #eef3f7; }
+  .hoja { max-width: 760px; margin: 20px auto; background: #fff; padding: 28px 32px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
+  h1 { font-size: 1.35rem; margin: 0; }
+  .sub { color: #555; font-size: .9rem; margin-top: 4px; }
+  .cerrada { display: inline-block; margin-top: 8px; background: #d1e7dd; color: #0f5132; padding: 3px 10px; border-radius: 12px; font-size: .82rem; font-weight: bold; }
+  .abierta { display: inline-block; margin-top: 8px; background: #fff3cd; color: #664d03; padding: 3px 10px; border-radius: 12px; font-size: .82rem; font-weight: bold; }
+  h2 { font-size: 1rem; margin: 22px 0 6px; padding-bottom: 4px; border-bottom: 2px solid #4aaee0; color: #1f6f9a; }
+  table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+  td, th { padding: 5px 6px; border-bottom: 1px solid #e3e8ec; text-align: left; }
+  th { background: #f3f7fa; font-weight: bold; }
+  .num { text-align: right; white-space: nowrap; }
+  .total td { font-weight: bold; border-top: 2px solid #333; border-bottom: none; }
+  .rojo { color: #b42318; }
+  .verde { color: #0f7b3e; }
+  .azul { color: #1f6f9a; }
+  .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .botones { max-width: 760px; margin: 16px auto 0; display: flex; gap: 10px; justify-content: flex-end; padding: 0 4px; }
+  .btn { border: none; border-radius: 6px; padding: 9px 16px; font-size: .95rem; cursor: pointer; font-weight: bold; }
+  .btn-imp { background: #4aaee0; color: #fff; }
+  .btn-vol { background: #fff; color: #333; border: 1px solid #bbb; text-decoration: none; display: inline-block; }
+  .pie { color: #888; font-size: .75rem; margin-top: 22px; text-align: right; }
+  @media (max-width: 600px) { .dos { grid-template-columns: 1fr; } .hoja { padding: 18px; margin: 10px; } }
+  @media print {
+    body { background: #fff; }
+    .botones { display: none; }
+    .hoja { box-shadow: none; margin: 0; max-width: none; padding: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="botones">
+  <a class="btn btn-vol" href="/caja">← Volver a Caja</a>
+  <button class="btn btn-imp" onclick="window.print()">Imprimir / Guardar PDF</button>
+</div>
+<div class="hoja">
+  <h1>Complejo Doble AA · Reporte de caja</h1>
+  <div class="sub">Día {{ fecha_txt }}</div>
+  {% if r.hora_cierre %}
+    <div class="cerrada">✓ Caja cerrada a las {{ r.hora_cierre }} hs</div>
+  {% else %}
+    <div class="abierta">Caja abierta · datos al momento</div>
+  {% endif %}
+
+  <div class="dos">
+    <div>
+      <h2>Ingresos</h2>
+      <table>
+        <tr><td>Cobrado canchas</td><td class="num">$ {{ fmt(r.canchas) }}</td></tr>
+        <tr><td>Ingresos bufet</td><td class="num">$ {{ fmt(r.bufet) }}</td></tr>
+        <tr class="total"><td>Total del día</td><td class="num azul">$ {{ fmt(r.total_dia) }}</td></tr>
+      </table>
+    </div>
+    <div>
+      <h2>Por forma de pago</h2>
+      <table>
+        <tr><td>Mercado Pago / transferencias</td><td class="num">$ {{ fmt(r.mp) }}</td></tr>
+        <tr><td>Efectivo</td><td class="num">$ {{ fmt(r.efectivo_ventas) }}</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <h2>Gastos</h2>
+  {% if r.gastos %}
+  <table>
+    <tr><th>Hora</th><th>Concepto</th><th>Detalle</th><th>Pago</th><th class="num">Monto</th></tr>
+    {% for g in r.gastos %}
+    <tr>
+      <td>{{ g.hora }}</td>
+      <td>{{ g.concepto }}</td>
+      <td>{{ g.detalle }}</td>
+      <td>{{ "Efectivo" if g.forma_pago == "efectivo" else "Transferencia" }}</td>
+      <td class="num rojo">− $ {{ fmt(g.monto) }}</td>
+    </tr>
+    {% endfor %}
+    <tr class="total"><td colspan="4">Total gastos</td><td class="num rojo">− $ {{ fmt(r.gastos_total) }}</td></tr>
+  </table>
+  {% else %}
+  <p class="sub">Sin gastos este día.</p>
+  {% endif %}
+  <table style="margin-top:10px">
+    <tr class="total"><td>Neto del día (ingresos − gastos)</td><td class="num">$ {{ fmt(r.neto_dia) }}</td></tr>
+  </table>
+
+  <div class="dos">
+    <div>
+      <h2>Efectivo en caja</h2>
+      <table>
+        <tr><td>Cobrado en efectivo</td><td class="num">$ {{ fmt(r.efectivo_ventas) }}</td></tr>
+        <tr><td>Gastos pagados en efectivo</td><td class="num rojo">− $ {{ fmt(r.gastos_efectivo) }}</td></tr>
+        <tr class="total"><td>Debería haber</td><td class="num">$ {{ fmt(r.efectivo_sistema) }}</td></tr>
+        <tr><td>Contado (billetes)</td><td class="num">$ {{ fmt(r.total_billetes) }}</td></tr>
+        <tr class="total"><td>Diferencia</td>
+          <td class="num {{ 'verde' if r.diferencia >= -0.005 else 'rojo' }}">
+            {% if r.diferencia|abs < 0.005 %}Cuadra{% elif r.diferencia > 0 %}Sobra $ {{ fmt(r.diferencia) }}{% else %}Falta $ {{ fmt(-r.diferencia) }}{% endif %}
+          </td></tr>
+      </table>
+    </div>
+    <div>
+      <h2>Conteo de billetes</h2>
+      <table>
+        <tr><th>Billete</th><th class="num">Cantidad</th><th class="num">Total</th></tr>
+        {% for b in r.conteo %}
+        <tr><td>$ {{ fmt(b.den)[:-3] }}</td><td class="num">{{ b.cant }}</td><td class="num">$ {{ fmt(b.den * b.cant) }}</td></tr>
+        {% endfor %}
+        <tr class="total"><td colspan="2">Total billetes</td><td class="num">$ {{ fmt(r.total_billetes) }}</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="pie">Generado el {{ generado }}</div>
+</div>
+</body>
+</html>
