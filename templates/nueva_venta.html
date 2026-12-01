@@ -262,6 +262,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const h = new Date();  // fecha local (no UTC: de 21 a 24 hs en Argentina ya sería "mañana")
   const hoy = `${h.getFullYear()}-${String(h.getMonth()+1).padStart(2,"0")}-${String(h.getDate()).padStart(2,"0")}`;
   document.getElementById("ticket-fecha").value = hoy;
+  // La jornada de caja no corta a las 00:00: se usa la jornada abierta
+  fetch("/api/caja/jornada").then(r => r.json()).then(j => { if (j.fecha) document.getElementById("ticket-fecha").value = j.fecha; }).catch(() => {});
   cargarProductos();
   // Al tocar Descripción se despliega la lista de productos
   ["focus", "click"].forEach(ev =>
