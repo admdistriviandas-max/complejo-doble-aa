@@ -1237,7 +1237,7 @@ async def quitar_concepto_gasto(concepto_id: int):
     return {"ok": True}
 
 # ─── Arqueo de billetes (conteo del efectivo en caja, uno por día) ───
-DENOMINACIONES = [20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50]
+DENOMINACIONES = [20000, 10000, 2000, 1000, 500, 200, 100, 50]
 
 @app.get("/api/arqueo")
 async def get_arqueo(fecha: str):
@@ -1269,6 +1269,95 @@ async def guardar_arqueo(request: Request):
     finally:
         await db.close()
     return {"ok": True, "total": sum(int(k) * v for k, v in conteo.items())}
+
+# ─── Cierre de caja y reporte del día ───
+
+async def _armar_reporte(fecha: str) -> dict:
+    """Junta todo lo del día: ingresos, gastos y conteo de billetes."""
+    resumen = await resumen_caja(fecha)
+    gastos = await get_gastos(fecha)
+    arq = await get_arqueo(fecha)
+    conteo = arq["conteo"]
+    total_billetes = sum(int(k) * v for k, v in conteo.items())
+    efectivo_ventas = resumen["pagos"]["efectivo"] or 0
+    gastos_efectivo = resumen["gastos"]["efectivo"] or 0
+    efectivo_sistema = efectivo_ventas - gastos_efectivo
+    return {
+        "fecha": fecha,
+        "canchas": resumen["canchas"].get("cobrado") or 0,
+        "bufet": resumen["bufet"].get("total_bufet") or 0,
+        "total_dia": resumen["total_dia"],
+        "mp": resumen["pagos"]["transferencia"] or 0,
+        "efectivo_ventas": efectivo_ventas,
+        "gastos": gastos,
+        "gastos_total": resumen["gastos"]["total"] or 0,
+        "gastos_efectivo": gastos_efectivo,
+        "neto_dia": resumen["neto_dia"],
+        "efectivo_sistema": efectivo_sistema,
+        "conteo": [{"den": d, "cant": conteo.get(str(d), 0)} for d in DENOMINACIONES],
+        "total_billetes": total_billetes,
+        "diferencia": total_billetes - efectivo_sistema,
+    }
+
+@app.post("/api/caja/cerrar")
+async def cerrar_caja(request: Request):
+    """Guarda el cierre del día (con el conteo de billetes) y deja el contador en cero."""
+    data = await request.json()
+    fecha = data.get("fecha") or hoy_ar().isoformat()
+    reporte = await _armar_reporte(fecha)
+    hora = ahora_ar().strftime("%H:%M")
+    reporte["hora_cierre"] = hora
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "INSERT INTO cierres_caja (fecha, hora, datos) VALUES (?,?,?)",
+            (fecha, hora, json.dumps(reporte))
+        )
+        cierre_id = cur.lastrowid
+        # El contador vuelve a cero (el conteo queda guardado en el cierre)
+        await db.execute(
+            "INSERT INTO configuracion (clave, valor) VALUES (?,?) ON CONFLICT(clave) DO UPDATE SET valor=excluded.valor",
+            (f"arqueo_{fecha}", json.dumps({str(d): 0 for d in DENOMINACIONES}))
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    return {"ok": True, "id": cierre_id, "hora": hora}
+
+@app.get("/api/caja/cierre")
+async def ultimo_cierre(fecha: str):
+    db = await get_db()
+    try:
+        async with db.execute(
+            "SELECT id, hora FROM cierres_caja WHERE fecha=? ORDER BY id DESC LIMIT 1", (fecha,)
+        ) as cur:
+            row = await cur.fetchone()
+    finally:
+        await db.close()
+    return dict(row) if row else {}
+
+@app.get("/caja/reporte", response_class=HTMLResponse)
+async def reporte_caja(request: Request, fecha: str = None, cierre: int = None):
+    """Reporte del día para imprimir o guardar como PDF.
+    Con ?cierre=N muestra lo guardado en ese cierre; si no, lo del momento."""
+    rep = None
+    if cierre:
+        db = await get_db()
+        try:
+            async with db.execute("SELECT datos FROM cierres_caja WHERE id=?", (cierre,)) as cur:
+                row = await cur.fetchone()
+        finally:
+            await db.close()
+        if row:
+            rep = json.loads(row["datos"])
+    if rep is None:
+        rep = await _armar_reporte(fecha or hoy_ar().isoformat())
+        rep["hora_cierre"] = None
+    y, m, d = rep["fecha"].split("-")
+    return templates.TemplateResponse("reporte_caja.html", {
+        "request": request, "r": rep, "fecha_txt": f"{d}/{m}/{y}",
+        "generado": ahora_ar().strftime("%d/%m/%Y %H:%M"), "fmt": _fmt_ar,
+    })
 
 @app.get("/api/mp/ingresos")
 async def mp_ingresos(fecha: str = None):
