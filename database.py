@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS conceptos_gasto (
 );
 
 -- Cierres de caja: foto del día al cerrar (totales, gastos y conteo de billetes)
-CREATE TABLE IF NOT EXISTS cierres_caja (
+CREATE TABLE IF NOT EXISTS cierres_de_caja (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     fecha TEXT NOT NULL,          -- YYYY-MM-DD del día que se cierra
     hora TEXT DEFAULT '',         -- HH:MM en que se cerró
