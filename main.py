@@ -1272,6 +1272,20 @@ async def guardar_arqueo(request: Request):
 
 # ─── Cierre de caja y reporte del día ───
 
+SQL_CIERRES = """CREATE TABLE IF NOT EXISTS cierres_caja (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha TEXT NOT NULL,
+    hora TEXT DEFAULT '',
+    datos TEXT NOT NULL,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+)"""
+
+async def _db_cierres():
+    """Conexión a la base asegurando que exista la tabla de cierres."""
+    db = await get_db()
+    await db.execute(SQL_CIERRES)
+    return db
+
 async def _armar_reporte(fecha: str) -> dict:
     """Junta todo lo del día: ingresos, gastos y conteo de billetes."""
     resumen = await resumen_caja(fecha)
@@ -1307,7 +1321,7 @@ async def cerrar_caja(request: Request):
     reporte = await _armar_reporte(fecha)
     hora = ahora_ar().strftime("%H:%M")
     reporte["hora_cierre"] = hora
-    db = await get_db()
+    db = await _db_cierres()
     try:
         cur = await db.execute(
             "INSERT INTO cierres_caja (fecha, hora, datos) VALUES (?,?,?)",
@@ -1326,7 +1340,7 @@ async def cerrar_caja(request: Request):
 
 @app.get("/api/caja/cierre")
 async def ultimo_cierre(fecha: str):
-    db = await get_db()
+    db = await _db_cierres()
     try:
         async with db.execute(
             "SELECT id, hora FROM cierres_caja WHERE fecha=? ORDER BY id DESC LIMIT 1", (fecha,)
@@ -1342,7 +1356,7 @@ async def reporte_caja(request: Request, fecha: str = None, cierre: int = None):
     Con ?cierre=N muestra lo guardado en ese cierre; si no, lo del momento."""
     rep = None
     if cierre:
-        db = await get_db()
+        db = await _db_cierres()
         try:
             async with db.execute("SELECT datos FROM cierres_caja WHERE id=?", (cierre,)) as cur:
                 row = await cur.fetchone()
