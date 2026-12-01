@@ -117,12 +117,9 @@ const DIAS = ["Dom","Lun","Mar","Mié","Jue","Vie","Sáb"];
 const MESES = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
 
 document.addEventListener("DOMContentLoaded", () => {
-  const h = new Date();  // fecha local (no UTC: de noche en Argentina ya sería "mañana")
-  const hoy = `${h.getFullYear()}-${String(h.getMonth()+1).padStart(2,"0")}-${String(h.getDate()).padStart(2,"0")}`;
-  document.getElementById("fecha-caja").value = hoy;
   document.getElementById("fecha-caja").addEventListener("change", cargarCaja);
   cargarConceptos();
-  cargarCaja();
+  irAJornadaAbierta();
 });
 
 // ── Contador de billetes ─────────────────────────────────────
@@ -173,6 +170,18 @@ function calcArqueo(guardar) {
   }
 }
 
+// ── Jornada: no corta a las 00:00, corta al cerrar la caja ──
+async function irAJornadaAbierta() {
+  let fecha;
+  try { fecha = (await (await fetch("/api/caja/jornada")).json()).fecha; } catch (e) {}
+  if (!fecha) {
+    const h = new Date();
+    fecha = `${h.getFullYear()}-${String(h.getMonth()+1).padStart(2,"0")}-${String(h.getDate()).padStart(2,"0")}`;
+  }
+  document.getElementById("fecha-caja").value = fecha;
+  await cargarCaja();
+}
+
 // ── Reporte y cierre de caja ─────────────────────────────────
 function guardarReporte() {
   const fecha = document.getElementById("fecha-caja").value;
@@ -182,7 +191,7 @@ function guardarReporte() {
 async function cerrarCaja() {
   const fecha = document.getElementById("fecha-caja").value;
   const [y, m, d] = fecha.split("-");
-  if (!confirm(`¿Cerrar la caja del ${d}/${m}/${y}?\n\nSe guarda el reporte con el conteo de billetes y el contador vuelve a cero.`)) return;
+  if (!confirm(`¿Cerrar la caja del ${d}/${m}/${y}?\n\nSe guarda el reporte con el conteo de billetes y la caja vuelve a cero para la próxima jornada.`)) return;
   // Si hay un guardado del contador pendiente, se hace antes de cerrar
   if (arqueoTimer) { clearTimeout(arqueoTimer); arqueoTimer = null; await guardarConteoAhora(); }
   // La ventana del reporte se abre ya (si no, el navegador puede bloquearla)
@@ -195,6 +204,8 @@ async function cerrarCaja() {
     if (!res.ok) { if (ventana) ventana.close(); alert("No se pudo cerrar la caja"); return; }
     const c = await res.json();
     if (ventana) ventana.location = `/caja/reporte?cierre=${c.id}`;
+    // La caja pasa a la jornada siguiente: todo arranca de cero
+    if (c.siguiente) document.getElementById("fecha-caja").value = c.siguiente;
     await cargarCaja();
   } finally {
     btn.disabled = false;
