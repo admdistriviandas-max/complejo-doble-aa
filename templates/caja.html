@@ -12,6 +12,60 @@
 <!-- Resumen del día -->
 <div class="row g-3 mb-4" id="cards-dia"></div>
 
+<!-- Gastos del día -->
+<div class="card p-3 mb-4" id="seccion-gastos">
+  <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <h6 class="fw-bold mb-0"><i class="bi bi-wallet2 me-1 text-danger"></i>Gastos</h6>
+    <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#modalConceptos">
+      <i class="bi bi-list-ul me-1"></i>Conceptos
+    </button>
+  </div>
+  <form class="row g-2 align-items-end mb-3" onsubmit="agregarGasto(event)">
+    <div class="col-12 col-md-3">
+      <label class="form-label small mb-1">Concepto</label>
+      <select class="form-select form-select-sm" id="gasto-concepto" required></select>
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small mb-1">Monto</label>
+      <input type="number" min="0.01" step="0.01" class="form-control form-control-sm" id="gasto-monto" placeholder="$" required>
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small mb-1">Pago</label>
+      <select class="form-select form-select-sm" id="gasto-forma">
+        <option value="efectivo">Efectivo</option>
+        <option value="transferencia">Transferencia</option>
+      </select>
+    </div>
+    <div class="col-12 col-md-3">
+      <label class="form-label small mb-1">Detalle <span class="text-muted">(opcional)</span></label>
+      <input type="text" class="form-control form-control-sm" id="gasto-detalle" maxlength="120" placeholder="Ej: viaje a proveedor">
+    </div>
+    <div class="col-12 col-md-2 d-grid">
+      <button type="submit" class="btn btn-sm btn-danger" id="gasto-btn"><i class="bi bi-plus-lg me-1"></i>Agregar gasto</button>
+    </div>
+  </form>
+  <div id="lista-gastos"></div>
+</div>
+
+<!-- Modal: lista de conceptos de gasto -->
+<div class="modal fade" id="modalConceptos" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title fw-bold"><i class="bi bi-list-ul me-2"></i>Conceptos de gasto</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <form class="d-flex gap-2 mb-3" onsubmit="agregarConcepto(event)">
+          <input type="text" class="form-control form-control-sm" id="nuevo-concepto" maxlength="60" placeholder="Nuevo concepto (ej: Limpieza)" required>
+          <button class="btn btn-sm btn-primary text-nowrap" type="submit"><i class="bi bi-plus-lg me-1"></i>Agregar</button>
+        </form>
+        <ul class="list-group" id="lista-conceptos"></ul>
+      </div>
+    </div>
+  </div>
+</div>
+
 <style>
   .arqueo thead th { background:#1a472a !important; color:#fff !important; border-color:#1a472a; }
   .arqueo td { padding:6px 8px; }
@@ -58,6 +112,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const hoy = `${h.getFullYear()}-${String(h.getMonth()+1).padStart(2,"0")}-${String(h.getDate()).padStart(2,"0")}`;
   document.getElementById("fecha-caja").value = hoy;
   document.getElementById("fecha-caja").addEventListener("change", cargarCaja);
+  cargarConceptos();
   cargarCaja();
 });
 
@@ -115,11 +170,14 @@ function limpiarArqueo() {
 
 function renderPagos(p) {
   p = p || {};
-  efectivoSistema = p.efectivo || 0;
+  const gastosEf = p.gastos_efectivo || 0;
+  // Lo que debería haber en la caja: lo cobrado en efectivo menos lo pagado en efectivo
+  efectivoSistema = (p.efectivo || 0) - gastosEf;
   if (document.getElementById("arq-total")) calcArqueo(false);
   const notaMixto = p.mixtos ? ` · incluye ${p.mixtos} pago${p.mixtos === 1 ? "" : "s"} mixto${p.mixtos === 1 ? "" : "s"}` : "";
   const detMP = "Transferencias" + notaMixto;
-  const detEf = "Ventas cobradas en efectivo" + notaMixto;
+  const detEf = "Ventas cobradas en efectivo" + notaMixto +
+    (gastosEf ? `<br><span class="text-danger">− Gastos en efectivo $${fmt(gastosEf)}</span> · <strong>queda en caja $${fmt(efectivoSistema)}</strong>` : "");
   document.getElementById("cards-pago").innerHTML = `
     <div class="col-6">
       <div class="card p-3 text-center" style="border-left:4px solid #009EE3">
@@ -158,12 +216,100 @@ async function cargarMP() {
   }
 }
 
+// ── Gastos ─────────────────────────────────────────────────
+let conceptosGasto = [];
+
+async function cargarConceptos() {
+  conceptosGasto = await (await fetch("/api/gastos/conceptos")).json();
+  const sel = document.getElementById("gasto-concepto"), actual = sel.value;
+  sel.innerHTML = conceptosGasto.length
+    ? conceptosGasto.map(c => `<option value="${esc(c.nombre)}">${esc(c.nombre)}</option>`).join("")
+    : `<option value="">(agregá un concepto)</option>`;
+  if (conceptosGasto.some(c => c.nombre === actual)) sel.value = actual;
+  document.getElementById("lista-conceptos").innerHTML = conceptosGasto.length
+    ? conceptosGasto.map(c => `
+      <li class="list-group-item d-flex justify-content-between align-items-center py-2">
+        <span>${esc(c.nombre)}</span>
+        <button class="btn btn-sm btn-outline-danger" title="Quitar de la lista" onclick="quitarConcepto(${c.id})"><i class="bi bi-trash"></i></button>
+      </li>`).join("")
+    : `<li class="list-group-item text-muted small">No hay conceptos todavía</li>`;
+}
+
+async function agregarConcepto(ev) {
+  ev.preventDefault();
+  const inp = document.getElementById("nuevo-concepto");
+  const res = await fetch("/api/gastos/conceptos", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({nombre: inp.value})});
+  if (!res.ok) { alert((await res.json()).detail || "No se pudo agregar"); return; }
+  const d = await res.json();
+  inp.value = "";
+  await cargarConceptos();
+  document.getElementById("gasto-concepto").value = d.nombre;
+}
+
+async function quitarConcepto(id) {
+  if (!confirm("¿Quitar este concepto de la lista? Los gastos ya cargados no se borran.")) return;
+  await fetch(`/api/gastos/conceptos/${id}`, {method: "DELETE"});
+  await cargarConceptos();
+}
+
+async function cargarGastos(fecha) {
+  const gastos = await (await fetch(`/api/gastos?fecha=${fecha}`)).json();
+  const total = gastos.reduce((s, g) => s + g.monto, 0);
+  document.getElementById("lista-gastos").innerHTML = gastos.length ? `
+    <table class="table table-sm align-middle mb-0" style="font-size:.88rem">
+      <thead><tr><th style="width:60px">Hora</th><th>Concepto</th><th>Detalle</th><th>Pago</th><th class="text-end">Monto</th><th style="width:40px"></th></tr></thead>
+      <tbody>${gastos.map(g => `
+        <tr>
+          <td>${esc(g.hora)}</td>
+          <td class="fw-semibold">${esc(g.concepto)}</td>
+          <td class="text-muted">${esc(g.detalle)}</td>
+          <td><span class="badge ${g.forma_pago === "efectivo" ? "bg-success" : "bg-info text-dark"}">${g.forma_pago === "efectivo" ? "Efectivo" : "Transferencia"}</span></td>
+          <td class="text-end fw-bold text-danger">− $${fmt(g.monto)}</td>
+          <td><button class="btn btn-sm btn-link text-danger p-0" title="Borrar gasto" onclick="borrarGasto(${g.id})"><i class="bi bi-x-circle"></i></button></td>
+        </tr>`).join("")}
+        <tr><td colspan="4" class="fw-bold">Total gastos</td><td class="text-end fw-bold text-danger">− $${fmt(total)}</td><td></td></tr>
+      </tbody>
+    </table>` : `<p class="text-muted small mb-0">No hay gastos cargados este día.</p>`;
+}
+
+async function agregarGasto(ev) {
+  ev.preventDefault();
+  const btn = document.getElementById("gasto-btn");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/gastos", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        fecha: document.getElementById("fecha-caja").value,
+        concepto: document.getElementById("gasto-concepto").value,
+        monto: document.getElementById("gasto-monto").value,
+        forma_pago: document.getElementById("gasto-forma").value,
+        detalle: document.getElementById("gasto-detalle").value,
+      })});
+    if (!res.ok) { alert((await res.json()).detail || "No se pudo guardar el gasto"); return; }
+    document.getElementById("gasto-monto").value = "";
+    document.getElementById("gasto-detalle").value = "";
+    await cargarCaja();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function borrarGasto(id) {
+  if (!confirm("¿Borrar este gasto?")) return;
+  await fetch(`/api/gastos/${id}`, {method: "DELETE"});
+  await cargarCaja();
+}
+
 async function cargarCaja() {
   const fecha = document.getElementById("fecha-caja").value;
   const res = await fetch(`/api/caja?fecha=${fecha}`);
   const data = await res.json();
+  // El efectivo que se usó para pagar gastos ya no está en la caja
+  data.pagos.gastos_efectivo = (data.gastos && data.gastos.efectivo) || 0;
   renderPagos(data.pagos);
   renderCards(data);
+  cargarGastos(fecha);
   renderReservas(data, fecha);
   document.getElementById("arqueo-estado").textContent = "";
   await cargarArqueo(fecha);
@@ -172,7 +318,7 @@ async function cargarCaja() {
 function fmt(n) { return Number(n||0).toLocaleString("es-AR"); }
 
 function renderCards(d) {
-  const c = d.canchas, b = d.bufet;
+  const c = d.canchas, b = d.bufet, g = d.gastos || {total: 0};
   document.getElementById("cards-dia").innerHTML = `
     <div class="col-6 col-md-4">
       <div class="card p-3 text-center">
@@ -190,6 +336,7 @@ function renderCards(d) {
       <div class="total-highlight text-center">
         <div class="fs-2 fw-bold">$${fmt(d.total_dia)}</div>
         <div class="small opacity-75">Total del día</div>
+        ${g.total > 0 ? `<div class="small mt-1">Gastos − $${fmt(g.total)} · <strong>Neto $${fmt(d.neto_dia)}</strong></div>` : ''}
       </div>
     </div>
     ${d.pendiente_cobro>0 ? `
