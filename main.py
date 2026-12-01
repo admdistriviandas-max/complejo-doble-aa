@@ -1121,19 +1121,120 @@ async def resumen_caja(fecha: str = None):
         ) as cur:
             top_productos = [dict(r) for r in await cur.fetchall()]
 
+        # Gastos del día (remis, etc.)
+        async with db.execute(
+            """SELECT COALESCE(SUM(monto),0) AS total,
+                      COALESCE(SUM(CASE WHEN forma_pago='efectivo' THEN monto ELSE 0 END),0) AS efectivo,
+                      COUNT(*) AS cantidad
+               FROM gastos WHERE fecha=?""", (fecha,)
+        ) as cur:
+            gastos = dict(await cur.fetchone())
+
     finally:
         await db.close()
 
+    total_dia = (canchas.get("cobrado") or 0) + (bufet.get("total_bufet") or 0)
     return {
         "fecha": fecha,
+        "gastos": gastos,
+        "neto_dia": total_dia - gastos["total"],
         "canchas": canchas,
         "bufet": bufet,
         "pendiente_cobro": pendiente,
         "top_productos": top_productos,
         "pagos": {"efectivo": efectivo, "transferencia": transferencia, "mp": transferencia,
                   "mixtos": mixtos},
-        "total_dia": (canchas.get("cobrado") or 0) + (bufet.get("total_bufet") or 0)
+        "total_dia": total_dia
     }
+
+# ─── Gastos (plata que sale de la caja: remis, etc.) ───
+
+@app.get("/api/gastos")
+async def get_gastos(fecha: str = None):
+    if not fecha:
+        fecha = hoy_ar().isoformat()
+    db = await get_db()
+    try:
+        async with db.execute(
+            "SELECT * FROM gastos WHERE fecha=? ORDER BY hora, id", (fecha,)
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+
+@app.post("/api/gastos")
+async def crear_gasto(request: Request):
+    data = await request.json()
+    concepto = (data.get("concepto") or "").strip()
+    monto = _num(data.get("monto"))
+    if not concepto:
+        raise HTTPException(400, "Elegí un concepto")
+    if monto <= 0:
+        raise HTTPException(400, "El monto tiene que ser mayor a 0")
+    forma_pago = "transferencia" if data.get("forma_pago") == "transferencia" else "efectivo"
+    ahora = ahora_ar()
+    fecha = data.get("fecha") or ahora.date().isoformat()
+    db = await get_db()
+    try:
+        cur = await db.execute(
+            "INSERT INTO gastos (fecha, hora, concepto, monto, forma_pago, detalle) VALUES (?,?,?,?,?,?)",
+            (fecha, ahora.strftime("%H:%M"), concepto, monto, forma_pago,
+             (data.get("detalle") or "").strip())
+        )
+        await db.commit()
+        return {"ok": True, "id": cur.lastrowid}
+    finally:
+        await db.close()
+
+@app.delete("/api/gastos/{gasto_id}")
+async def borrar_gasto(gasto_id: int):
+    db = await get_db()
+    try:
+        await db.execute("DELETE FROM gastos WHERE id=?", (gasto_id,))
+        await db.commit()
+    finally:
+        await db.close()
+    return {"ok": True}
+
+@app.get("/api/gastos/conceptos")
+async def get_conceptos_gasto():
+    db = await get_db()
+    try:
+        async with db.execute(
+            "SELECT id, nombre FROM conceptos_gasto WHERE activo=1 ORDER BY nombre COLLATE NOCASE"
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+    finally:
+        await db.close()
+
+@app.post("/api/gastos/conceptos")
+async def crear_concepto_gasto(request: Request):
+    data = await request.json()
+    nombre = " ".join((data.get("nombre") or "").split())
+    if not nombre:
+        raise HTTPException(400, "Escribí el nombre del concepto")
+    db = await get_db()
+    try:
+        # Si ya existía (aunque se haya quitado), se vuelve a activar
+        await db.execute(
+            """INSERT INTO conceptos_gasto (nombre, activo) VALUES (?,1)
+               ON CONFLICT(nombre) DO UPDATE SET activo=1""", (nombre,)
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    return {"ok": True, "nombre": nombre}
+
+@app.delete("/api/gastos/conceptos/{concepto_id}")
+async def quitar_concepto_gasto(concepto_id: int):
+    # Se desactiva (no se borra) para que los gastos ya cargados conserven su concepto
+    db = await get_db()
+    try:
+        await db.execute("UPDATE conceptos_gasto SET activo=0 WHERE id=?", (concepto_id,))
+        await db.commit()
+    finally:
+        await db.close()
+    return {"ok": True}
 
 # ─── Arqueo de billetes (conteo del efectivo en caja, uno por día) ───
 DENOMINACIONES = [20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50]
