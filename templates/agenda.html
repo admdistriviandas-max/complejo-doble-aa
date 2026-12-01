@@ -142,10 +142,9 @@ function isoLocal(d) {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 }
 
-// Horario habitual (según la ficha): lunes cerrado; martes a viernes desde las 19; sábado y domingo desde las 17
+// Horario habitual: lunes a viernes desde las 19; sábado y domingo desde las 17
 function esHorarioHabitual(fecha, hora) {
   const dia = new Date(fecha + "T00:00:00").getDay();
-  if (dia === 1) return false;
   if (dia === 0 || dia === 6) return true;
   return parseInt(hora) >= 19;
 }
@@ -201,9 +200,8 @@ function renderGrid(dias) {
   document.getElementById("titulo-semana").textContent =
     `${inicio.getDate()} ${MESES[inicio.getMonth()]} — ${fin.getDate()} ${MESES[fin.getMonth()]}`;
 
-  // El lunes se oculta, salvo que tenga alguna reserva cargada
-  const activos = Object.values(reservasCache).filter(r => r.estado !== 'cancelado');
-  const visibles = dias.filter(f => new Date(f + "T00:00:00").getDay() !== 1 || activos.some(r => r.fecha === f));
+  // Se muestran los 7 días, de lunes a domingo
+  const visibles = dias;
   const hoyStr = isoLocal(new Date());
 
   let html = `<table class="table table-bordered mb-0" style="min-width:640px">
