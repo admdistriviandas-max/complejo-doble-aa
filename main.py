@@ -147,7 +147,7 @@ async def registrar_pago(db, reserva_id: int, tipo: str, monto: float, forma_pag
     await db.execute(
         """INSERT INTO pagos_reserva (reserva_id, fecha_pago, hora, tipo, monto, forma_pago)
            VALUES (?,?,?,?,?,?)""",
-        (reserva_id, ahora.date().isoformat(), ahora.strftime("%H:%M"), tipo, float(monto), forma))
+        (reserva_id, await jornada_actual(db), ahora.strftime("%H:%M"), tipo, float(monto), forma))
 
 @app.get("/bufet", response_class=HTMLResponse)
 async def bufet_page(request: Request):
@@ -724,12 +724,12 @@ async def eliminar_producto(producto_id: int):
 async def registrar_venta(request: Request):
     data = await request.json()
     items = data.get("items", [])
-    fecha = data.get("fecha", hoy_ar().isoformat())
     forma_pago = data.get("forma_pago", "efectivo")
     if not items:
         raise HTTPException(400, "Sin items")
     db = await get_db()
     try:
+        fecha = await fecha_de_cobro(db, data.get("fecha"))
         # Ticket que agrupa la venta (el total se completa al final)
         cur = await db.execute(
             "INSERT INTO tickets (fecha, hora, forma_pago, total, efectivo_recibido, notas) VALUES (?,?,?,0,?,?)",
@@ -803,17 +803,21 @@ FORMAS_PAGO = {"efectivo": "Efectivo", "transferencia": "Transferencia", "mixto"
 
 @app.get("/tickets", response_class=HTMLResponse)
 async def tickets_page(request: Request):
-    hoy = ahora_ar().date()
+    db = await get_db()
+    try:
+        hoy = date.fromisoformat(await jornada_actual(db))
+    finally:
+        await db.close()
     return templates.TemplateResponse("tickets.html", {
         "request": request, "fecha": hoy.isoformat(), "fecha_ar": hoy.strftime("%d/%m/%Y")
     })
 
 @app.get("/api/tickets")
 async def tickets_del_dia():
-    """Tickets emitidos hoy (hora Argentina), del más nuevo al más viejo."""
-    fecha = ahora_ar().date().isoformat()
+    """Tickets de la jornada abierta, del más nuevo al más viejo."""
     db = await get_db()
     try:
+        fecha = await jornada_actual(db)
         async with db.execute(
             "SELECT * FROM tickets WHERE fecha=? ORDER BY numero DESC", (fecha,)
         ) as cur:
@@ -1043,10 +1047,10 @@ ES_CANCHA = ("UPPER(COALESCE((SELECT p.categoria FROM productos p WHERE p.id = v
 
 @app.get("/api/caja")
 async def resumen_caja(fecha: str = None):
-    if not fecha:
-        fecha = hoy_ar().isoformat()
     db = await get_db()
     try:
+        if not fecha:
+            fecha = await jornada_actual(db)
         # Ingresos canchas del día
         async with db.execute(
             """SELECT COUNT(*) as total_reservas,
@@ -1151,10 +1155,10 @@ async def resumen_caja(fecha: str = None):
 
 @app.get("/api/gastos")
 async def get_gastos(fecha: str = None):
-    if not fecha:
-        fecha = hoy_ar().isoformat()
     db = await get_db()
     try:
+        if not fecha:
+            fecha = await jornada_actual(db)
         async with db.execute(
             "SELECT * FROM gastos WHERE fecha=? ORDER BY hora, id", (fecha,)
         ) as cur:
@@ -1173,9 +1177,9 @@ async def crear_gasto(request: Request):
         raise HTTPException(400, "El monto tiene que ser mayor a 0")
     forma_pago = "transferencia" if data.get("forma_pago") == "transferencia" else "efectivo"
     ahora = ahora_ar()
-    fecha = data.get("fecha") or ahora.date().isoformat()
     db = await get_db()
     try:
+        fecha = data.get("fecha") or await jornada_actual(db)
         cur = await db.execute(
             "INSERT INTO gastos (fecha, hora, concepto, monto, forma_pago, detalle) VALUES (?,?,?,?,?,?)",
             (fecha, ahora.strftime("%H:%M"), concepto, monto, forma_pago,
@@ -1286,6 +1290,40 @@ async def _db_cierres():
     await db.execute(SQL_CIERRES)
     return db
 
+# La jornada no termina a las 00:00: el complejo cierra de madrugada.
+# Lo que se cobra hasta que se toca "Cerrar caja" es de la jornada que se está cerrando;
+# después del cierre, todo va a la jornada siguiente (la caja arranca de cero).
+HORA_CORTE_JORNADA = 6   # antes de las 6 am todavía es la jornada del día anterior
+
+async def _caja_cerrada(db, fecha: str) -> bool:
+    await db.execute(SQL_CIERRES)
+    async with db.execute("SELECT 1 FROM cierres_de_caja WHERE fecha=? LIMIT 1", (fecha,)) as cur:
+        return await cur.fetchone() is not None
+
+async def jornada_actual(db) -> str:
+    """Fecha (YYYY-MM-DD) de la jornada de caja abierta en este momento."""
+    d = (ahora_ar() - timedelta(hours=HORA_CORTE_JORNADA)).date()
+    for _ in range(7):
+        if not await _caja_cerrada(db, d.isoformat()):
+            break
+        d += timedelta(days=1)
+    return d.isoformat()
+
+async def fecha_de_cobro(db, fecha: str | None = None) -> str:
+    """Jornada a la que va un cobro: la abierta, salvo que se pida un día anterior todavía sin cerrar."""
+    actual = await jornada_actual(db)
+    if not fecha or fecha > actual or await _caja_cerrada(db, fecha):
+        return actual
+    return fecha
+
+@app.get("/api/caja/jornada")
+async def api_jornada():
+    db = await get_db()
+    try:
+        return {"fecha": await jornada_actual(db)}
+    finally:
+        await db.close()
+
 async def _armar_reporte(fecha: str) -> dict:
     """Junta todo lo del día: ingresos, gastos y conteo de billetes."""
     resumen = await resumen_caja(fecha)
@@ -1317,7 +1355,13 @@ async def _armar_reporte(fecha: str) -> dict:
 async def cerrar_caja(request: Request):
     """Guarda el cierre del día (con el conteo de billetes) y deja el contador en cero."""
     data = await request.json()
-    fecha = data.get("fecha") or hoy_ar().isoformat()
+    fecha = data.get("fecha")
+    if not fecha:
+        db = await get_db()
+        try:
+            fecha = await jornada_actual(db)
+        finally:
+            await db.close()
     reporte = await _armar_reporte(fecha)
     hora = ahora_ar().strftime("%H:%M")
     reporte["hora_cierre"] = hora
@@ -1334,9 +1378,10 @@ async def cerrar_caja(request: Request):
             (f"arqueo_{fecha}", json.dumps({str(d): 0 for d in DENOMINACIONES}))
         )
         await db.commit()
+        siguiente = await jornada_actual(db)
     finally:
         await db.close()
-    return {"ok": True, "id": cierre_id, "hora": hora}
+    return {"ok": True, "id": cierre_id, "hora": hora, "siguiente": siguiente}
 
 @app.get("/api/caja/cierre")
 async def ultimo_cierre(fecha: str):
@@ -1365,7 +1410,13 @@ async def reporte_caja(request: Request, fecha: str = None, cierre: int = None):
         if row:
             rep = json.loads(row["datos"])
     if rep is None:
-        rep = await _armar_reporte(fecha or hoy_ar().isoformat())
+        if not fecha:
+            db = await get_db()
+            try:
+                fecha = await jornada_actual(db)
+            finally:
+                await db.close()
+        rep = await _armar_reporte(fecha)
         rep["hora_cierre"] = None
     y, m, d = rep["fecha"].split("-")
     return templates.TemplateResponse("reporte_caja.html", {
