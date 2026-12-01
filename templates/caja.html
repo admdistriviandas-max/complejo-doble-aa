@@ -85,9 +85,18 @@
         <thead><tr><th>Denominación</th><th class="text-center">Cantidad</th><th class="text-end">Total</th></tr></thead>
         <tbody id="arqueo-body"></tbody>
       </table>
-      <button class="btn btn-sm btn-outline-secondary mt-2" onclick="limpiarArqueo()">
+      <button class="btn btn-sm btn-outline-secondary mt-2 w-100" onclick="limpiarArqueo()">
         <i class="bi bi-eraser me-1"></i>Limpiar conteo
       </button>
+      <div class="d-flex gap-2 mt-2">
+        <button class="btn btn-sm btn-primary flex-fill" onclick="guardarReporte()">
+          <i class="bi bi-file-earmark-arrow-down me-1"></i>Guardar reporte
+        </button>
+        <button class="btn btn-sm btn-success flex-fill" id="btn-cerrar" onclick="cerrarCaja()">
+          <i class="bi bi-lock me-1"></i>Cerrar caja
+        </button>
+      </div>
+      <div id="estado-cierre" class="small mt-2"></div>
     </div>
   </div>
   <div class="col-lg-7 order-lg-1">
@@ -117,7 +126,7 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 // ── Contador de billetes ─────────────────────────────────────
-let efectivoSistema = 0, arqueoDenoms = [], arqueoTimer = null;
+let efectivoSistema = 0, arqueoDenoms = [], arqueoTimer = null, cajaCerrada = false;
 const fmt2 = n => Number(n || 0).toLocaleString("es-AR", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 
 async function cargarArqueo(fecha) {
@@ -147,7 +156,8 @@ function calcArqueo(guardar) {
   document.getElementById("arq-total").textContent = "$ " + fmt2(total);
   document.getElementById("arq-sistema").textContent = "$ " + fmt2(efectivoSistema);
   const dif = total - efectivoSistema, el = document.getElementById("arq-dif");
-  if (Math.abs(dif) < 0.01) { el.innerHTML = "✓ Cuadra"; el.className = "text-end fw-bold text-success"; }
+  if (cajaCerrada && total === 0) { el.innerHTML = "🔒 Caja cerrada"; el.className = "text-end fw-bold text-secondary"; }
+  else if (Math.abs(dif) < 0.01) { el.innerHTML = "✓ Cuadra"; el.className = "text-end fw-bold text-success"; }
   else if (dif > 0) { el.innerHTML = `✓ Sobra plata: $ ${fmt2(dif)}`; el.className = "text-end fw-bold text-primary"; }
   else { el.innerHTML = `✗ Falta plata: $ ${fmt2(-dif)}`; el.className = "text-end fw-bold text-danger"; }
   if (guardar) {
@@ -158,8 +168,54 @@ function calcArqueo(guardar) {
       await fetch("/api/arqueo", {method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({fecha: document.getElementById("fecha-caja").value, conteo})});
       document.getElementById("arqueo-estado").textContent = "✓ Guardado";
+      arqueoTimer = null;
     }, 700);
   }
+}
+
+// ── Reporte y cierre de caja ─────────────────────────────────
+function guardarReporte() {
+  const fecha = document.getElementById("fecha-caja").value;
+  window.open(`/caja/reporte?fecha=${fecha}`, "_blank");
+}
+
+async function cerrarCaja() {
+  const fecha = document.getElementById("fecha-caja").value;
+  const [y, m, d] = fecha.split("-");
+  if (!confirm(`¿Cerrar la caja del ${d}/${m}/${y}?\n\nSe guarda el reporte con el conteo de billetes y el contador vuelve a cero.`)) return;
+  // Si hay un guardado del contador pendiente, se hace antes de cerrar
+  if (arqueoTimer) { clearTimeout(arqueoTimer); arqueoTimer = null; await guardarConteoAhora(); }
+  // La ventana del reporte se abre ya (si no, el navegador puede bloquearla)
+  const ventana = window.open("", "_blank");
+  const btn = document.getElementById("btn-cerrar");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/caja/cerrar", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({fecha})});
+    if (!res.ok) { if (ventana) ventana.close(); alert("No se pudo cerrar la caja"); return; }
+    const c = await res.json();
+    if (ventana) ventana.location = `/caja/reporte?cierre=${c.id}`;
+    await cargarCaja();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function cargarEstadoCierre(fecha) {
+  const c = await (await fetch(`/api/caja/cierre?fecha=${fecha}`)).json();
+  cajaCerrada = !!c.id;
+  document.getElementById("estado-cierre").innerHTML = c.id
+    ? `<span class="text-success fw-bold"><i class="bi bi-check-circle-fill me-1"></i>Caja cerrada a las ${esc(c.hora)} hs</span>
+       · <a href="/caja/reporte?cierre=${c.id}" target="_blank">ver reporte</a>`
+    : "";
+  calcArqueo(false);
+}
+
+async function guardarConteoAhora() {
+  const conteo = {};
+  document.querySelectorAll("#arqueo-body input[data-den]").forEach(inp => conteo[inp.dataset.den] = Math.max(0, parseInt(inp.value) || 0));
+  await fetch("/api/arqueo", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({fecha: document.getElementById("fecha-caja").value, conteo})});
 }
 
 function limpiarArqueo() {
@@ -313,6 +369,7 @@ async function cargarCaja() {
   renderReservas(data, fecha);
   document.getElementById("arqueo-estado").textContent = "";
   await cargarArqueo(fecha);
+  await cargarEstadoCierre(fecha);
 }
 
 function fmt(n) { return Number(n||0).toLocaleString("es-AR"); }
